@@ -1,0 +1,440 @@
+const OpenAI = require('openai');
+const axios = require('axios');
+
+const hasOpenAIKey =
+  !!process.env.OPENAI_API_KEY &&
+  process.env.OPENAI_API_KEY !== 'sk-...' &&
+  process.env.OPENAI_API_KEY.startsWith('sk-');
+
+const openai = hasOpenAIKey ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
+
+const truncate = (text, maxChars = 12000) =>
+  text.length > maxChars ? `${text.slice(0, maxChars)}\n[...truncated]` : text;
+
+const summariseDocument = async (text, language = 'en') => {
+  if (!openai) return fallbackSummary(text);
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'system',
+          content: `You are a professional document analyst. Summarise the following document clearly and concisely in 3-5 sentences. Respond in language code: ${language}.`,
+        },
+        { role: 'user', content: truncate(text) },
+      ],
+      max_tokens: 300,
+      temperature: 0.3,
+    });
+    return response.choices[0].message.content.trim();
+  } catch (error) {
+    console.error('OpenAI summary error:', error.message);
+    return fallbackSummary(text);
+  }
+};
+
+const analyseSentiment = async (text) => {
+  if (!openai) return fallbackSentiment(text);
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'system',
+          content: `Analyse the sentiment of this document. Respond ONLY with valid JSON in this exact format:
+{"overall":"positive"|"negative"|"neutral","positive":number,"negative":number,"neutral":number}
+Where positive+negative+neutral = 100. No markdown, no explanation.`,
+        },
+        { role: 'user', content: truncate(text, 6000) },
+      ],
+      max_tokens: 80,
+      temperature: 0.1,
+    });
+
+    const raw = response.choices[0].message.content.trim();
+    return normalizeSentiment(JSON.parse(raw));
+  } catch (error) {
+    console.error('OpenAI sentiment error:', error.message);
+    return fallbackSentiment(text);
+  }
+};
+
+const extractKeywords = async (text) => {
+  if (!openai) return fallbackKeywords(text);
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Extract the 8 most important keywords or key phrases from the document. Respond ONLY with a JSON array of strings. No markdown.',
+        },
+        { role: 'user', content: truncate(text, 8000) },
+      ],
+      max_tokens: 150,
+      temperature: 0.2,
+    });
+
+    const parsed = JSON.parse(response.choices[0].message.content.trim());
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed.slice(0, 8) : fallbackKeywords(text);
+  } catch (error) {
+    console.error('OpenAI keyword error:', error.message);
+    return fallbackKeywords(text);
+  }
+};
+
+const translateText = async (text, language = 'en') => {
+  if (!text) return '';
+  if (!language || language === 'en') return text;
+  const targetLanguage = resolveLanguageName(language);
+
+  if (process.env.LIBRETRANSLATE_URL) {
+    try {
+      const response = await axios.post(
+        `${process.env.LIBRETRANSLATE_URL.replace(/\/$/, '')}/translate`,
+        {
+          q: truncate(text, 5000),
+          source: 'auto',
+          target: language,
+          format: 'text',
+          api_key: process.env.LIBRETRANSLATE_API_KEY || undefined,
+        },
+        {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: 15000,
+        }
+      );
+
+      if (response.data?.translatedText?.trim()) {
+        return response.data.translatedText.trim();
+      }
+    } catch (error) {
+      console.error('LibreTranslate translation error:', error.message);
+    }
+  }
+
+  if (!openai) return `${text}\n\n[Translation to ${targetLanguage} is unavailable. Showing original text.]`;
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'system',
+          content: `You are a professional translator. Translate the user's text into ${targetLanguage}. Preserve meaning, formatting, and tone. Return only the translated text in ${targetLanguage}, with no explanation and no bilingual output.`,
+        },
+        { role: 'user', content: truncate(text, 5000) },
+      ],
+      max_tokens: 500,
+      temperature: 0.2,
+    });
+    return response.choices[0].message.content.trim();
+  } catch (error) {
+    console.error('OpenAI translation error:', error.message);
+    return `${text}\n\n[Translation to ${targetLanguage} is unavailable. Showing original text.]`;
+  }
+};
+
+const answerQuestion = async (documentText, question) => {
+  if (!openai) return fallbackAnswer(documentText, question);
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'system',
+          content:
+            "You are a helpful document assistant. Answer the user's question based ONLY on the provided document. If the answer is not in the document, say so clearly.",
+        },
+        {
+          role: 'user',
+          content: `DOCUMENT:\n${truncate(documentText)}\n\nQUESTION: ${question}`,
+        },
+      ],
+      max_tokens: 400,
+      temperature: 0.3,
+    });
+    return response.choices[0].message.content.trim();
+  } catch (error) {
+    console.error('OpenAI Q&A error:', error.message);
+    return fallbackAnswer(documentText, question);
+  }
+};
+
+const readabilityScore = (text) => {
+  const sentences = text.split(/[.!?]+/).filter((s) => s.trim().length > 0);
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const syllables = words.reduce((acc, word) => acc + countSyllables(word), 0);
+
+  if (sentences.length === 0 || words.length === 0) return null;
+
+  const avgWordsPerSentence = words.length / sentences.length;
+  const avgSyllablesPerWord = syllables / words.length;
+  const fk = 0.39 * avgWordsPerSentence + 11.8 * avgSyllablesPerWord - 15.59;
+  return Math.round(fk * 10) / 10;
+};
+
+const countSyllables = (word) => {
+  const cleaned = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (!cleaned) return 0;
+  const matches = cleaned.match(/[aeiouy]+/g);
+  return matches ? matches.length : 1;
+};
+
+function fallbackSummary(text) {
+  const sentences = text
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+
+  if (sentences.length === 0) return 'No summary could be generated for this document.';
+
+  const ranked = sentences
+    .map((sentence) => ({
+      sentence,
+      score: sentence.length + keywordBoost(sentence),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Math.min(3, sentences.length))
+    .sort((a, b) => sentences.indexOf(a.sentence) - sentences.indexOf(b.sentence))
+    .map((item) => item.sentence);
+
+  return ranked.join(' ');
+}
+
+function fallbackSentiment(text) {
+  const lower = text.toLowerCase();
+  const positiveWords = [
+    'growth',
+    'improved',
+    'strong',
+    'gain',
+    'positive',
+    'confident',
+    'success',
+    'record',
+    'momentum',
+    'high',
+  ];
+  const negativeWords = [
+    'decline',
+    'risk',
+    'negative',
+    'pressure',
+    'loss',
+    'weak',
+    'drop',
+    'concern',
+    'headwind',
+    'fluctuation',
+  ];
+
+  const positiveHits = positiveWords.reduce((count, word) => count + countMatches(lower, word), 0);
+  const negativeHits = negativeWords.reduce((count, word) => count + countMatches(lower, word), 0);
+  const totalHits = positiveHits + negativeHits;
+
+  if (totalHits === 0) {
+    return { overall: 'neutral', positive: 30, negative: 20, neutral: 50 };
+  }
+
+  const positive = Math.round((positiveHits / totalHits) * 70) + 15;
+  const negative = Math.round((negativeHits / totalHits) * 50) + 10;
+  const neutral = Math.max(0, 100 - positive - negative);
+  const overall = positive > negative + 10 ? 'positive' : negative > positive + 10 ? 'negative' : 'neutral';
+
+  return normalizeSentiment({ overall, positive, negative, neutral });
+}
+
+function fallbackKeywords(text) {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length > 3 && !STOP_WORDS.has(word));
+
+  const counts = new Map();
+  for (let i = 0; i < words.length; i += 1) {
+    const unigram = words[i];
+    counts.set(unigram, (counts.get(unigram) || 0) + 1);
+
+    if (i < words.length - 1) {
+      const bigram = `${words[i]} ${words[i + 1]}`;
+      if (!STOP_WORDS.has(words[i + 1])) {
+        counts.set(bigram, (counts.get(bigram) || 0) + 2);
+      }
+    }
+  }
+
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+    .map(([phrase]) => phrase)
+    .filter(uniquePhraseFilter)
+    .slice(0, 8)
+    .map(toDisplayPhrase);
+}
+
+function fallbackAnswer(text, question) {
+  const normalizedQuestion = question.toLowerCase();
+  const sentences = text
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+
+  const queryTerms = normalizedQuestion
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((term) => term.length > 2 && !STOP_WORDS.has(term));
+
+  if (queryTerms.length === 0) {
+    return fallbackSummary(text);
+  }
+
+  const best = sentences
+    .map((sentence) => ({
+      sentence,
+      score: queryTerms.reduce((score, term) => score + countMatches(sentence.toLowerCase(), term), 0),
+    }))
+    .sort((a, b) => b.score - a.score)[0];
+
+  if (!best || best.score === 0) {
+    return "I couldn't find a direct answer to that in the document.";
+  }
+
+  return best.sentence;
+}
+
+function keywordBoost(sentence) {
+  const lower = sentence.toLowerCase();
+  const focusWords = ['revenue', 'growth', 'summary', 'result', 'conclusion', 'key', 'risk', 'market'];
+  return focusWords.reduce((score, word) => score + countMatches(lower, word) * 20, 0);
+}
+
+function countMatches(text, word) {
+  const matches = text.match(new RegExp(`\\b${escapeRegex(word)}\\b`, 'g'));
+  return matches ? matches.length : 0;
+}
+
+function normalizeSentiment(sentiment) {
+  let positive = Number(sentiment.positive) || 0;
+  let negative = Number(sentiment.negative) || 0;
+  let neutral = Number(sentiment.neutral) || 0;
+
+  const total = positive + negative + neutral;
+  if (total <= 0) return { overall: 'neutral', positive: 33, negative: 33, neutral: 34 };
+
+  positive = Math.round((positive / total) * 100);
+  negative = Math.round((negative / total) * 100);
+  neutral = Math.max(0, 100 - positive - negative);
+
+  return {
+    overall: sentiment.overall || (positive > negative ? 'positive' : negative > positive ? 'negative' : 'neutral'),
+    positive,
+    negative,
+    neutral,
+  };
+}
+
+function uniquePhraseFilter(phrase, index, arr) {
+  return arr.findIndex((candidate) => candidate.includes(phrase) || phrase.includes(candidate)) === index;
+}
+
+function toDisplayPhrase(phrase) {
+  return phrase
+    .split(' ')
+    .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1) : part))
+    .join(' ');
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function resolveLanguageName(language) {
+  const map = {
+    ar: 'Arabic',
+    de: 'German',
+    en: 'English',
+    es: 'Spanish',
+    fr: 'French',
+    hi: 'Hindi',
+    it: 'Italian',
+    ja: 'Japanese',
+    ko: 'Korean',
+    pt: 'Portuguese',
+    ru: 'Russian',
+    zh: 'Chinese',
+  };
+
+  return map[language] || language;
+}
+
+const STOP_WORDS = new Set([
+  'about',
+  'after',
+  'again',
+  'against',
+  'between',
+  'before',
+  'being',
+  'below',
+  'could',
+  'document',
+  'during',
+  'each',
+  'from',
+  'have',
+  'having',
+  'into',
+  'more',
+  'most',
+  'over',
+  'same',
+  'should',
+  'some',
+  'such',
+  'than',
+  'that',
+  'their',
+  'there',
+  'these',
+  'they',
+  'this',
+  'through',
+  'under',
+  'very',
+  'what',
+  'when',
+  'where',
+  'which',
+  'while',
+  'with',
+  'would',
+  'your',
+  'were',
+  'been',
+  'will',
+  'also',
+  'into',
+  'onto',
+  'across',
+  'because',
+  'them',
+  'then',
+  'than',
+]);
+
+module.exports = {
+  summariseDocument,
+  analyseSentiment,
+  extractKeywords,
+  translateText,
+  answerQuestion,
+  readabilityScore,
+};
