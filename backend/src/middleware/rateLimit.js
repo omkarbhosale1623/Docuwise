@@ -7,6 +7,8 @@ const apiLimiter = rateLimit({
   message: { success: false, message: 'Too many requests, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
+  // Analysis routes poll for status updates, so let their dedicated rules handle them.
+  skip: (req) => req.path.startsWith('/analysis'),
 });
 
 // Auth routes — stricter

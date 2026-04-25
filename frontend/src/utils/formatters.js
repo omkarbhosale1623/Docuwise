@@ -25,6 +25,7 @@ export const modeLabel = (mode) => ({
   categorization: 'Categorization',
   summarization:  'Summarization',
   sentiment:      'Sentiment',
+  keywords:       'Keywords',
   all:            'Full Analysis',
 }[mode] || mode);
 
@@ -32,5 +33,6 @@ export const modeBadgeClass = (mode) => ({
   summarization:  'bg-amber-50 text-amber-700',
   sentiment:      'bg-red-50 text-red-700',
   categorization: 'bg-teal-50 text-teal-700',
+  keywords:       'bg-blue-50 text-blue-700',
   all:            'bg-purple-50 text-purple-700',
 }[mode] || 'bg-gray-100 text-gray-600');

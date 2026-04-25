@@ -166,6 +166,42 @@ const answerQuestion = async (documentText, question) => {
   }
 };
 
+const generateBatchInsights = async (files, analysisType = 'summarization') => {
+  const normalizedFiles = Array.isArray(files) ? files.filter(Boolean) : [];
+  if (normalizedFiles.length === 0) {
+    return fallbackBatchInsights([], analysisType);
+  }
+
+  if (!openai) {
+    return fallbackBatchInsights(normalizedFiles, analysisType);
+  }
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You are a batch document analyst. Review the provided file-level summaries, sentiments, and keywords, then return ONLY valid JSON in this exact format: {"summary":"string","commonThemes":["string"],"highlights":["string"],"recommendations":["string"],"dominantSentiment":"positive|negative|neutral"}. Keep the output concise and practical. Emphasize the selected batch focus when relevant.',
+        },
+        {
+          role: 'user',
+          content: `Batch focus: ${analysisType}\n\nFILES:\n${truncate(JSON.stringify(normalizedFiles, null, 2), 12000)}`,
+        },
+      ],
+      max_tokens: 500,
+      temperature: 0.25,
+    });
+
+    const parsed = JSON.parse(response.choices[0].message.content.trim());
+    return normalizeBatchInsights(parsed, normalizedFiles, analysisType);
+  } catch (error) {
+    console.error('OpenAI batch insights error:', error.message);
+    return fallbackBatchInsights(normalizedFiles, analysisType);
+  }
+};
+
 const readabilityScore = (text) => {
   const sentences = text.split(/[.!?]+/).filter((s) => s.trim().length > 0);
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -310,6 +346,103 @@ function fallbackAnswer(text, question) {
   return best.sentence;
 }
 
+function fallbackBatchInsights(files, analysisType = 'summarization') {
+  const summaries = files
+    .map((file) => String(file.summary || '').trim())
+    .filter(Boolean);
+  const keywordCounts = new Map();
+  const sentiments = { positive: 0, negative: 0, neutral: 0 };
+
+  files.forEach((file) => {
+    (file.keywords || []).forEach((keyword) => {
+      const key = String(keyword || '').trim().toLowerCase();
+      if (!key || STOP_WORDS.has(key)) return;
+      keywordCounts.set(key, (keywordCounts.get(key) || 0) + 1);
+    });
+
+    if (file.sentiment) {
+      sentiments.positive += Number(file.sentiment.positive || 0);
+      sentiments.negative += Number(file.sentiment.negative || 0);
+      sentiments.neutral += Number(file.sentiment.neutral || 0);
+    }
+  });
+
+  const commonThemes = [...keywordCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+    .map(([keyword]) => toDisplayPhrase(keyword))
+    .slice(0, 5);
+
+  const dominantSentiment = (() => {
+    const total = sentiments.positive + sentiments.negative + sentiments.neutral;
+    if (total <= 0) return 'neutral';
+    if (sentiments.positive >= sentiments.negative && sentiments.positive >= sentiments.neutral) return 'positive';
+    if (sentiments.negative >= sentiments.positive && sentiments.negative >= sentiments.neutral) return 'negative';
+    return 'neutral';
+  })();
+
+  const fileCount = files.length;
+  const focusLabel =
+    analysisType === 'sentiment'
+      ? 'sentiment'
+      : analysisType === 'keywords'
+        ? 'keyword patterns'
+        : 'document themes';
+
+  return normalizeBatchInsights(
+    {
+      summary:
+        fileCount === 0
+          ? 'No batch results were available.'
+          : `Processed ${fileCount} file${fileCount === 1 ? '' : 's'} and identified shared ${focusLabel}.`,
+      commonThemes,
+      highlights: summaries.slice(0, 3),
+      recommendations:
+        commonThemes.length > 0
+          ? [
+              `Review the recurring themes around ${commonThemes.slice(0, 3).join(', ')}.`,
+              'Use the per-file results to compare how each document differs from the batch trend.',
+            ]
+          : ['Review the individual file analyses for more detail.'],
+      dominantSentiment,
+    },
+    files,
+    analysisType
+  );
+}
+
+function normalizeBatchInsights(insights, files, analysisType = 'summarization') {
+  const commonThemes = Array.isArray(insights?.commonThemes) ? insights.commonThemes.filter(Boolean).slice(0, 5) : [];
+  const highlights = Array.isArray(insights?.highlights) ? insights.highlights.filter(Boolean).slice(0, 5) : [];
+  const recommendations = Array.isArray(insights?.recommendations) ? insights.recommendations.filter(Boolean).slice(0, 5) : [];
+
+  return {
+    summary: String(insights?.summary || '').trim() || `Processed ${files.length} file${files.length === 1 ? '' : 's'} using ${analysisType} focus.`,
+    commonThemes,
+    highlights,
+    recommendations,
+    dominantSentiment: ['positive', 'negative', 'neutral'].includes(insights?.dominantSentiment)
+      ? insights.dominantSentiment
+      : inferDominantSentiment(files),
+  };
+}
+
+function inferDominantSentiment(files) {
+  const totals = files.reduce(
+    (acc, file) => {
+      const sentiment = file.sentiment || {};
+      acc.positive += Number(sentiment.positive || 0);
+      acc.negative += Number(sentiment.negative || 0);
+      acc.neutral += Number(sentiment.neutral || 0);
+      return acc;
+    },
+    { positive: 0, negative: 0, neutral: 0 }
+  );
+
+  if (totals.positive >= totals.negative && totals.positive >= totals.neutral) return 'positive';
+  if (totals.negative >= totals.positive && totals.negative >= totals.neutral) return 'negative';
+  return 'neutral';
+}
+
 function keywordBoost(sentence) {
   const lower = sentence.toLowerCase();
   const focusWords = ['revenue', 'growth', 'summary', 'result', 'conclusion', 'key', 'risk', 'market'];
@@ -436,5 +569,6 @@ module.exports = {
   extractKeywords,
   translateText,
   answerQuestion,
+  generateBatchInsights,
   readabilityScore,
 };
