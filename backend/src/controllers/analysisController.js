@@ -8,6 +8,7 @@ const {
   analyseSentiment,
   extractKeywords,
   translateText,
+  generateBatchInsights,
   readabilityScore,
 } = require('../services/openaiService');
 const { categoriseDocument, extractEntities } = require('../services/huggingfaceService');
@@ -153,6 +154,32 @@ const batchAnalyse = asyncHandler(async (req, res) => {
   sendSuccess(res, 202, 'Batch analysis started', { jobs });
 });
 
+// POST /api/analysis/batch/insights
+const batchInsights = asyncHandler(async (req, res) => {
+  const { files, analysisType = 'summarization' } = req.body;
+
+  if (!Array.isArray(files) || files.length === 0) {
+    return sendError(res, 400, 'files array is required');
+  }
+
+  const normalizedFiles = files.map((file, index) => ({
+    name: String(file?.name || file?.originalName || `File ${index + 1}`),
+    summary: String(file?.summary || ''),
+    sentiment: file?.sentiment || null,
+    keywords: Array.isArray(file?.keywords) ? file.keywords : [],
+  }));
+
+  const insights = await generateBatchInsights(normalizedFiles, analysisType);
+
+  sendSuccess(res, 200, 'Batch insights generated', {
+    insights,
+    totals: {
+      total: normalizedFiles.length,
+      analysisType,
+    },
+  });
+});
+
 // GET /api/analysis/activity
 const getActivity = asyncHandler(async (req, res) => {
   const analyses = await Analysis.find({ user: req.user._id })
@@ -202,7 +229,7 @@ const actOnSelection = asyncHandler(async (req, res) => {
   sendSuccess(res, 200, 'Selection translated', { translation });
 });
 
-module.exports = { runAnalysis, getAnalysis, listAnalyses, askQuestion, batchAnalyse, getActivity, actOnSelection };
+module.exports = { runAnalysis, getAnalysis, listAnalyses, askQuestion, batchAnalyse, batchInsights, getActivity, actOnSelection };
 
 async function ensureAnalysisData(analysis) {
   const text = analysis.document?.extractedText;

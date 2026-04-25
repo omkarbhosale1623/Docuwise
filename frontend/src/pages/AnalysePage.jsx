@@ -26,33 +26,8 @@ const LEGEND_ITEMS = [
   { key: 'entity', label: 'Entity', tone: 'bg-amber-50 text-amber-700' },
 ];
 
-const POSITIVE_PHRASES = [
-  'strong',
-  'growth',
-  'improved',
-  'increase',
-  'record',
-  'positive',
-  'confidence',
-  'momentum',
-  'retention',
-  'all-time high',
-  'exceptional',
-];
-
-const NEGATIVE_PHRASES = [
-  'decline',
-  'pressure',
-  'pressures',
-  'risk',
-  'headwind',
-  'headwinds',
-  'loss',
-  'negative',
-  'fluctuation',
-  'concern',
-  'macroeconomic',
-];
+const POSITIVE_PHRASES = ['strong', 'growth', 'improved', 'increase', 'record', 'positive', 'confidence', 'momentum', 'retention', 'all-time high', 'exceptional'];
+const NEGATIVE_PHRASES = ['decline', 'pressure', 'pressures', 'risk', 'headwind', 'headwinds', 'loss', 'negative', 'fluctuation', 'concern', 'macroeconomic'];
 
 export default function AnalysePage() {
   const { analysisId } = useParams();
@@ -91,23 +66,33 @@ export default function AnalysePage() {
   const handleAnalyse = async () => {
     if (!currentDoc) return;
 
-    toast('Analysing your document...', { icon: '🔍' });
-    const res = await runAnalysis(currentDoc._id, mode, user?.defaultLanguage || 'en');
+    const loadingToast = toast.loading("Analysing document...");
 
-    if (res.success) {
-      setStep('result');
-      navigate(`/analyse/${res.analysis._id}`, { replace: true });
-    } else {
-      toast.error(res.message);
+    try {
+      const res = await runAnalysis(
+        currentDoc._id,
+        mode,
+        user?.defaultLanguage || 'en'
+      );
+
+      toast.dismiss(loadingToast);
+
+      if (res.success) {
+        toast.success("Analysis completed!");
+        setStep('result');
+        navigate(`/analyse/${res.analysis._id}`, { replace: true });
+      } else {
+        toast.error(res.message);
+      }
+    } catch (error) {
+      toast.dismiss(loadingToast);
+      toast.error("Something went wrong!");
     }
   };
 
   const doc = currentAnalysis?.document || currentDoc;
   const previewText = doc?.extractedText || '';
-  const highlightTerms = useMemo(
-    () => buildHighlightTerms(currentAnalysis),
-    [currentAnalysis]
-  );
+  const highlightTerms = useMemo(() => buildHighlightTerms(currentAnalysis), [currentAnalysis]);
 
   const handleSelection = () => {
     const selected = window.getSelection()?.toString()?.trim() || '';
@@ -158,16 +143,12 @@ export default function AnalysePage() {
                 {doc?.originalName} · {formatFileSize(doc?.fileSize)} · Uploaded {formatDate(doc?.createdAt || currentAnalysis.createdAt)}
               </p>
             </div>
-
             <div className="flex flex-wrap gap-2 items-center">
               <span className="badge bg-green-50 text-green-700 px-3 py-1.5">
                 <CheckCircle size={12} />
                 Analysed
               </span>
-              <button
-                onClick={() => toast.success('Download started!')}
-                className="btn-outline text-[13px] px-4 py-2.5"
-              >
+              <button onClick={() => toast.success('Download started!')} className="btn-outline text-[13px] px-4 py-2.5">
                 <Download size={14} />
                 Export PDF
               </button>
@@ -176,10 +157,7 @@ export default function AnalysePage() {
 
           <div className="flex flex-wrap gap-2 mb-5">
             {LEGEND_ITEMS.map((item) => (
-              <span
-                key={item.key}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium ${item.tone}`}
-              >
+              <span key={item.key} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium ${item.tone}`}>
                 {item.key === 'neutral' ? <Highlighter size={12} /> : <span className="w-1.5 h-1.5 rounded-full bg-current" />}
                 {item.label}
               </span>
@@ -227,10 +205,8 @@ export default function AnalysePage() {
               )}
             </div>
           </div>
-
           <QAChat analysisId={currentAnalysis._id} initialHistory={currentAnalysis.qaHistory || []} />
         </div>
-
         <aside className="bg-white border-l border-black/[0.09] p-6 md:p-7 overflow-y-auto">
           <ResultPanel analysis={currentAnalysis} document={doc} />
         </aside>
@@ -251,10 +227,7 @@ export default function AnalysePage() {
   return (
     <div className="max-w-[720px] mx-auto px-8 py-12 fade-up">
       <h1 className="font-serif text-[32px] mb-2">Analyse a document</h1>
-      <p className="text-[14px] text-muted mb-10">
-        Upload any .txt, .pdf, or .docx file and choose how you want to analyse it.
-      </p>
-
+      <p className="text-[14px] text-muted mb-10">Upload any .txt, .pdf, or .docx file and choose how you want to analyse it.</p>
       <div className="mb-8">
         <p className="section-eyebrow mb-3">Step 1 - Upload file</p>
         {currentDoc ? (
@@ -262,17 +235,9 @@ export default function AnalysePage() {
             <CheckCircle size={20} className="text-green-500 shrink-0" />
             <div className="flex-1">
               <p className="text-[14px] font-semibold">{currentDoc.originalName}</p>
-              <p className="text-[12px] text-muted">
-                {formatFileSize(currentDoc.fileSize)} · {currentDoc.fileType?.toUpperCase()}
-              </p>
+              <p className="text-[12px] text-muted">{formatFileSize(currentDoc.fileSize)} · {currentDoc.fileType?.toUpperCase()}</p>
             </div>
-            <button
-              onClick={() => {
-                clearCurrent();
-                setStep('upload');
-              }}
-              className="text-[12px] text-muted hover:text-ink bg-transparent border-none cursor-pointer"
-            >
+            <button onClick={() => { clearCurrent(); setStep('upload'); }} className="text-[12px] text-muted hover:text-ink bg-transparent border-none cursor-pointer">
               Change
             </button>
           </div>
@@ -280,14 +245,12 @@ export default function AnalysePage() {
           <UploadZone onUploaded={handleUploaded} />
         )}
       </div>
-
       {(step === 'mode' || currentDoc) && (
         <div className="mb-8 fade-up">
           <p className="section-eyebrow mb-3">Step 2 - Choose analysis mode</p>
           <ModeSelector selected={mode} onChange={setMode} />
         </div>
       )}
-
       {currentDoc && (
         <div className="text-center fade-up">
           <button onClick={handleAnalyse} className="btn-accent px-12 py-4 text-[16px] rounded-xl">
@@ -299,32 +262,14 @@ export default function AnalysePage() {
   );
 }
 
+// --- Helper Functions ---
+
 function buildHighlightTerms(analysis) {
   if (!analysis) return [];
-
-  const keywordTerms = (analysis.keywords || []).map((value) => ({
-    value,
-    kind: 'keyword',
-    priority: 3,
-  }));
-
-  const entityTerms = (analysis.entities || []).map((entity) => ({
-    value: entity.value,
-    kind: 'entity',
-    priority: 4,
-  }));
-
-  const positiveTerms = POSITIVE_PHRASES.map((value) => ({
-    value,
-    kind: 'positive',
-    priority: 2,
-  }));
-
-  const negativeTerms = NEGATIVE_PHRASES.map((value) => ({
-    value,
-    kind: 'negative',
-    priority: 2,
-  }));
+  const keywordTerms = (analysis.keywords || []).map((value) => ({ value, kind: 'keyword', priority: 3 }));
+  const entityTerms = (analysis.entities || []).map((entity) => ({ value: entity.value, kind: 'entity', priority: 4 }));
+  const positiveTerms = POSITIVE_PHRASES.map((value) => ({ value, kind: 'positive', priority: 2 }));
+  const negativeTerms = NEGATIVE_PHRASES.map((value) => ({ value, kind: 'negative', priority: 2 }));
 
   const merged = [...entityTerms, ...keywordTerms, ...positiveTerms, ...negativeTerms]
     .filter((term) => term.value && term.value.trim().length >= 3)
@@ -342,37 +287,26 @@ function buildHighlightTerms(analysis) {
 function HighlightedText({ text, terms }) {
   if (!text) return null;
   if (!terms.length) return <>{text}</>;
-
   const segments = [];
   let cursor = 0;
   const lowerText = text.toLowerCase();
 
   while (cursor < text.length) {
     let match = null;
-
     for (const term of terms) {
       const index = lowerText.indexOf(term.value.toLowerCase(), cursor);
       if (index === -1) continue;
-
       if (!match || index < match.index || (index === match.index && term.value.length > match.term.value.length)) {
         match = { index, term };
       }
     }
-
     if (!match) {
       segments.push({ text: text.slice(cursor), kind: 'plain' });
       break;
     }
-
-    if (match.index > cursor) {
-      segments.push({ text: text.slice(cursor, match.index), kind: 'plain' });
-    }
-
+    if (match.index > cursor) segments.push({ text: text.slice(cursor, match.index), kind: 'plain' });
     const end = match.index + match.term.value.length;
-    segments.push({
-      text: text.slice(match.index, end),
-      kind: match.term.kind,
-    });
+    segments.push({ text: text.slice(match.index, end), kind: match.term.kind });
     cursor = end;
   }
 
@@ -382,9 +316,7 @@ function HighlightedText({ text, terms }) {
         segment.kind === 'plain' ? (
           <span key={index}>{segment.text}</span>
         ) : (
-          <mark key={index} className={highlightClass(segment.kind)}>
-            {segment.text}
-          </mark>
+          <mark key={index} className={highlightClass(segment.kind)}>{segment.text}</mark>
         )
       )}
     </>
@@ -392,9 +324,10 @@ function HighlightedText({ text, terms }) {
 }
 
 function highlightClass(kind) {
-  if (kind === 'positive') return 'bg-green-100 text-green-900 rounded px-1 py-0.5';
-  if (kind === 'negative') return 'bg-red-100 text-red-900 rounded px-1 py-0.5';
-  if (kind === 'entity') return 'bg-amber-100 text-amber-900 rounded px-1 py-0.5';
-  if (kind === 'keyword') return 'bg-blue-100 text-blue-900 rounded px-1 py-0.5';
-  return 'bg-surface2 text-ink rounded px-1 py-0.5';
+  const base = 'rounded px-1 py-0.5';
+  if (kind === 'positive') return `bg-green-100 text-green-900 ${base}`;
+  if (kind === 'negative') return `bg-red-100 text-red-900 ${base}`;
+  if (kind === 'entity') return `bg-amber-100 text-amber-900 ${base}`;
+  if (kind === 'keyword') return `bg-blue-100 text-blue-900 ${base}`;
+  return `bg-surface2 text-ink ${base}`;
 }

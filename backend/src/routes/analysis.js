@@ -7,6 +7,7 @@ const {
   listAnalyses,
   askQuestion,
   batchAnalyse,
+  batchInsights,
   getActivity,
   actOnSelection,
 } = require('../controllers/analysisController');
@@ -20,6 +21,9 @@ router.post('/run', analysisLimiter, runAnalysis);
 
 // POST /api/analysis/batch
 router.post('/batch', analysisLimiter, batchAnalyse);
+
+// POST /api/analysis/batch/insights
+router.post('/batch/insights', analysisLimiter, batchInsights);
 
 // GET /api/analysis/activity
 router.get('/activity', getActivity);

@@ -1,42 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Upload, GitCompare, Users, Bell, CheckCircle2, Clock3 } from 'lucide-react';
+import { Plus, GitCompare, Users, CheckCircle2, Clock3 } from 'lucide-react';
 import Sidebar from '../components/Layout/Sidebar';
 import StatsRow from '../components/Dashboard/StatsRow';
 import DocTable from '../components/Dashboard/DocTable';
 import { useDocumentStore } from '../store/documentStore';
 import { useAuthStore } from '../store/authStore';
-import UploadZone from '../components/Analysis/UploadZone';
+import BatchUploadWorkspace from '../components/Batch/BatchUploadWorkspace';
 import { formatDate, fileTypeColor, modeBadgeClass, modeLabel } from '../utils/formatters';
 import { documentService } from '../services/documentService';
 import { analysisService } from '../services/analysisService';
 import toast from 'react-hot-toast';
-
-const TOOL_GUIDES = [
-  {
-    title: 'Compare docs',
-    when: 'Use this when you need to review differences between two versions, vendors, or contracts.',
-    how: 'Upload or select two files, then compare summaries, keywords, and sentiment side by side.',
-  },
-  {
-    title: 'Batch upload',
-    when: 'Use this for repeated work across many files with the same analysis mode.',
-    how: 'Drop multiple files here or automate it with the API if you are processing a queue.',
-  },
-  {
-    title: 'Collaboration',
-    when: 'Use this when up to three partners need to review the same document results.',
-    how: 'Choose a document, add partner names and emails, then save the collaboration list.',
-  },
-  {
-    title: 'Live activity',
-    when: 'Use this to monitor running jobs and quickly revisit completed ones.',
-    how: 'Open the activity panel or navbar bell to watch in-progress and recent analyses.',
-  },
-];
+import ToolGuideModal from '../components/Dashboard/ToolGuideModel';
 
 export default function DashboardPage() {
   const [view, setView] = useState('overview');
+  const [activeGuide, setActiveGuide] = useState(null);
   const [activity, setActivity] = useState([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState('');
@@ -144,7 +123,7 @@ export default function DashboardPage() {
 
   return (
     <div className="flex" style={{ minHeight: 'calc(100vh - 60px)' }}>
-      <Sidebar activeView={view} onViewChange={setView} />
+      <Sidebar activeView={view} onViewChange={setView} onToolClick={setActiveGuide} />
 
       <main className="flex-1 p-8 bg-bg overflow-y-auto">
         {view === 'overview' && (
@@ -161,16 +140,6 @@ export default function DashboardPage() {
             </div>
 
             <StatsRow analyses={analyses} documents={documents} user={user} />
-
-            <div className="grid grid-cols-2 gap-4 my-7">
-              {TOOL_GUIDES.map((guide) => (
-                <div key={guide.title} className="card p-5">
-                  <h3 className="text-[14px] font-semibold mb-2">{guide.title}</h3>
-                  <p className="text-[12px] text-muted mb-2"><strong className="text-ink">When:</strong> {guide.when}</p>
-                  <p className="text-[12px] text-muted"><strong className="text-ink">How:</strong> {guide.how}</p>
-                </div>
-              ))}
-            </div>
 
             <DocTable analyses={analyses.filter((analysis) => analysis.status === 'completed')} />
           </div>
@@ -236,17 +205,9 @@ export default function DashboardPage() {
           <div className="fade-up">
             <div className="mb-7">
               <h1 className="font-serif text-[28px]">Batch upload</h1>
-              <p className="text-[13px] text-muted mt-1">Use this for many files that should follow the same workflow.</p>
+              <p className="text-[13px] text-muted mt-1">Upload a queue of files, process them together, and review a combined AI report.</p>
             </div>
-            <div className="card p-8 mb-5">
-              <p className="text-[13px] text-muted mb-4">
-                Best for repeating the same analysis across many files. For very large sets, prefer the API page and automate the upload flow.
-              </p>
-              <UploadZone onUploaded={() => {
-                toast.success('First file added. Continue from Analyse to process it.');
-                navigate('/analyse');
-              }} />
-            </div>
+            <BatchUploadWorkspace />
           </div>
         )}
 
@@ -360,6 +321,10 @@ export default function DashboardPage() {
           </div>
         )}
       </main>
+
+      {activeGuide && (
+        <ToolGuideModal toolKey={activeGuide} onClose={() => setActiveGuide(null)} />
+      )}
     </div>
   );
 }

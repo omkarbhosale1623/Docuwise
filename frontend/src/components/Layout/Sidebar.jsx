@@ -15,7 +15,7 @@ import {
 
 const PLAN_LIMITS = { free: Infinity, pro: Infinity, enterprise: Infinity };
 
-export default function Sidebar({ activeView, onViewChange }) {
+export default function Sidebar({ activeView, onViewChange, onToolClick }) {
   const navigate = useNavigate();
   const { user } = useAuthStore();
   const usage = user?.monthlyUsage || 0;
@@ -23,6 +23,10 @@ export default function Sidebar({ activeView, onViewChange }) {
   const usedPct = limit === Infinity ? 20 : Math.min((usage / limit) * 100, 100);
 
   const go = (view) => onViewChange ? onViewChange(view) : null;
+  const handleToolClick = (tool) => {
+    if (onToolClick) onToolClick(tool);
+    go(tool === 'compare-docs' ? 'compare' : tool === 'batch-upload' ? 'batch' : tool === 'collaboration' ? 'collaboration' : tool === 'live-activity' ? 'activity' : null);
+  };
 
   return (
     <aside className="w-[230px] bg-white border-r border-black/[0.09] flex flex-col py-5 px-3">
@@ -39,16 +43,16 @@ export default function Sidebar({ activeView, onViewChange }) {
       </SidebarGroup>
 
       <SidebarGroup label="Tools">
-        <SItem icon={<GitCompare size={16} />} active={activeView === 'compare'} onClick={() => go('compare')}>
+        <SItem icon={<GitCompare size={16} />} active={activeView === 'compare'} onClick={() => handleToolClick('compare-docs')}>
           Compare docs
         </SItem>
-        <SItem icon={<Upload size={16} />} active={activeView === 'batch'} onClick={() => go('batch')}>
+        <SItem icon={<Upload size={16} />} active={activeView === 'batch'} onClick={() => handleToolClick('batch-upload')}>
           Batch upload
         </SItem>
-        <SItem icon={<Users size={16} />} active={activeView === 'collaboration'} onClick={() => go('collaboration')}>
+        <SItem icon={<Users size={16} />} active={activeView === 'collaboration'} onClick={() => handleToolClick('collaboration')}>
           Collaboration
         </SItem>
-        <SItem icon={<Bell size={16} />} active={activeView === 'activity'} onClick={() => go('activity')}>
+        <SItem icon={<Bell size={16} />} active={activeView === 'activity'} onClick={() => handleToolClick('live-activity')}>
           Live activity
         </SItem>
         <SItem icon={<Code2 size={16} />} onClick={() => navigate('/api-docs')}>
