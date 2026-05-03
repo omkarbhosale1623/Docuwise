@@ -9,6 +9,8 @@ const {
   batchAnalyse,
   batchInsights,
   getActivity,
+  activityStream,
+  activityStats,
   actOnSelection,
 } = require('../controllers/analysisController');
 const { protect } = require('../middleware/auth');
@@ -27,6 +29,8 @@ router.post('/batch/insights', analysisLimiter, batchInsights);
 
 // GET /api/analysis/activity
 router.get('/activity', getActivity);
+router.get('/activity/stream', activityStream);
+router.get('/activity/stats', activityStats);
 
 // GET  /api/analysis
 router.get('/', listAnalyses);

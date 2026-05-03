@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const Document = require('../models/Document');
 const Analysis = require('../models/Analysis');
+const CollabEvent = require('../models/CollabEvent');
 const { extractText } = require('../services/fileService');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
@@ -97,13 +98,57 @@ const updateCollaborators = asyncHandler(async (req, res) => {
     return sendError(res, 400, 'Collaborator emails must be unique.');
   }
 
+  const existingDoc = await Document.findOne({ _id: req.params.id, user: req.user._id });
+  if (!existingDoc) return sendError(res, 404, 'Document not found');
+
+  const previousCollaborators = Array.isArray(existingDoc.collaborators) ? existingDoc.collaborators : [];
+  const previousByEmail = new Map(
+    previousCollaborators.map((partner) => [String(partner.email || '').toLowerCase(), partner])
+  );
+  const nextByEmail = new Map(
+    sanitized.map((partner) => [String(partner.email || '').toLowerCase(), partner])
+  );
+
   const doc = await Document.findOneAndUpdate(
     { _id: req.params.id, user: req.user._id },
     { collaborators: sanitized },
     { new: true, runValidators: true }
   ).select('-filePath');
 
-  if (!doc) return sendError(res, 404, 'Document not found');
+  const logs = [];
+  nextByEmail.forEach((partner, email) => {
+    const previous = previousByEmail.get(email);
+    if (!previous) {
+      logs.push(
+        CollabEvent.log(req.user, doc._id, 'collaborator_added', {
+          targetEmail: partner.email,
+          targetRole: partner.role,
+        })
+      );
+      return;
+    }
+
+    if (String(previous.role || 'editor') !== String(partner.role || 'editor')) {
+      logs.push(
+        CollabEvent.log(req.user, doc._id, 'role_changed', {
+          targetEmail: partner.email,
+          targetRole: partner.role,
+        })
+      );
+    }
+  });
+
+  previousByEmail.forEach((partner, email) => {
+    if (!nextByEmail.has(email)) {
+      logs.push(
+        CollabEvent.log(req.user, doc._id, 'collaborator_removed', {
+          targetEmail: partner.email,
+        })
+      );
+    }
+  });
+
+  if (logs.length > 0) await Promise.allSettled(logs);
 
   sendSuccess(res, 200, 'Collaborators updated', { document: doc });
 });

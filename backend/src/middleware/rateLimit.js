@@ -25,4 +25,18 @@ const analysisLimiter = rateLimit({
   message: { success: false, message: 'Too many analysis requests. Slow down.' },
 });
 
-module.exports = { apiLimiter, authLimiter, analysisLimiter };
+// Comment creation routes
+const commentLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 30,
+  message: { success: false, message: 'Too many comment requests. Slow down.' },
+});
+
+// Collaboration read routes (events/summary/stream)
+const collabLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 60,
+  message: { success: false, message: 'Too many collaboration requests. Slow down.' },
+});
+
+module.exports = { apiLimiter, authLimiter, analysisLimiter, commentLimiter, collabLimiter };

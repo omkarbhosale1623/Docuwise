@@ -1,105 +1,150 @@
+# DocuWise — File Structure
+
+> Complete file-by-file breakdown of the current codebase.
+
 ```
 docuwise/
-├── README.md
-├── FILE_STRUCTURE.md
-├── .gitignore
+├── README.md                              # Project overview, features, quick start
+├── FILE_STRUCTURE.md                      # This file — complete tree with descriptions
+├── SETUP_GUIDE.md                         # Step-by-step setup, deployment & troubleshooting
+├── .gitignore                             # Git ignore rules
 │
-├── frontend/                          # React + Vite + TailwindCSS
-│   ├── index.html                     # Vite entry HTML
-│   ├── vite.config.js                 # Vite config (proxy to backend)
-│   ├── tailwind.config.js             # Tailwind theme + DM fonts
-│   ├── postcss.config.js
-│   ├── package.json
-│   ├── .env.example                   # VITE_API_URL=http://localhost:5000
+├── docs/
+│   └── docuwise.postman_collection.json   # Postman/Thunder Client API collection
+│
+├── frontend/                              # React 18 + Vite 5 + TailwindCSS 3
+│   ├── index.html                         # Vite entry HTML
+│   ├── vite.config.js                     # Vite config (dev proxy → localhost:5000)
+│   ├── tailwind.config.js                 # Tailwind theme (DM Sans/Serif fonts, custom colours)
+│   ├── postcss.config.js                  # PostCSS config for Tailwind
+│   ├── package.json                       # Frontend dependencies & scripts
+│   ├── .env.example                       # VITE_API_URL placeholder
 │   └── src/
-│       ├── main.jsx                   # ReactDOM.createRoot entry
-│       ├── App.jsx                    # Router + layout shell
+│       ├── main.jsx                       # ReactDOM.createRoot entry + BrowserRouter + Toaster
+│       ├── App.jsx                        # Route definitions + PrivateRoute guard
+│       │
 │       ├── styles/
-│       │   └── index.css              # Tailwind directives + global CSS
+│       │   └── index.css                  # Tailwind directives + global CSS variables
+│       │
 │       ├── services/
-│       │   ├── api.js                 # Axios instance (auth headers)
-│       │   ├── authService.js         # login, register, logout
-│       │   ├── documentService.js     # upload, list, delete
-│       │   └── analysisService.js     # analyse, getResult, qa
+│       │   ├── index.js                   # Barrel export for all services
+│       │   ├── api.js                     # Axios instance (auto-attach JWT, 401 redirect)
+│       │   ├── authService.js             # login, register, getMe, updateMe
+│       │   ├── documentService.js         # upload (with progress), list, get, delete, updateCollaborators
+│       │   ├── analysisService.js         # run, batch, batchInsights, get, list, activity, activityStream (SSE), selectionAction, askQA
+│       │   ├── comparisonService.js       # create, get, list, delete
+│       │   ├── commentService.js          # add, list, edit, resolve, delete, react
+│       │   └── collabService.js           # getEvents, getSummary, getStream (SSE)
+│       │
 │       ├── store/
-│       │   ├── index.js               # Zustand store root
-│       │   ├── authStore.js           # user, token, login/logout actions
-│       │   └── documentStore.js       # documents, currentDoc, results
-│       ├── hooks/
-│       │   ├── useAuth.js             # auth guard hook
-│       │   ├── useUpload.js           # drag-drop + progress logic
-│       │   └── useAnalysis.js         # poll analysis status
+│       │   ├── authStore.js               # Zustand — user, token, login/register/logout/fetchMe/updateProfile (persisted to localStorage)
+│       │   ├── documentStore.js           # Zustand — documents, currentDoc, currentAnalysis, upload/delete/runAnalysis/pollAnalysis/fetchAnalyses
+│       │   ├── activityStore.js           # Zustand — activity feed items, SSE stream, stats, filtering
+│       │   ├── comparisonStore.js         # Zustand — comparisons, create/fetch/list/delete
+│       │   └── collabStore.js             # Zustand — collaborators, comments, events, SSE stream, add/edit/resolve/delete/react
+│       │
 │       ├── utils/
-│       │   ├── formatters.js          # date, filesize, truncate
-│       │   └── validators.js          # file type/size checks
+│       │   ├── formatters.js              # formatDate, formatFileSize, truncateText, formatDuration
+│       │   └── validators.js              # validateFile (type/size), validateEmail, validatePassword
+│       │
 │       ├── components/
 │       │   ├── Layout/
-│       │   │   ├── Navbar.jsx         # sticky nav, auth state
-│       │   │   ├── Sidebar.jsx        # dashboard sidebar
-│       │   │   └── Footer.jsx         # footer links
+│       │   │   ├── Navbar.jsx             # Sticky top nav — logo, nav links, auth state, AuthModal trigger
+│       │   │   ├── Sidebar.jsx            # Dashboard sidebar — navigation, quick stats
+│       │   │   ├── AppFooter.jsx          # Footer — links, branding
+│       │   │   └── ActivityBell.jsx       # Notification bell with live activity count badge
+│       │   │
 │       │   ├── Auth/
-│       │   │   ├── AuthModal.jsx      # login/signup modal
-│       │   │   ├── LoginForm.jsx      # email + password form
-│       │   │   └── SignupForm.jsx     # registration form
+│       │   │   └── AuthModal.jsx          # Login/Signup modal with form toggle
+│       │   │
 │       │   ├── Dashboard/
-│       │   │   ├── StatsRow.jsx       # 4 metric cards
-│       │   │   ├── DocTable.jsx       # recent documents table
-│       │   │   └── LibraryGrid.jsx    # card grid view
+│       │   │   ├── StatsRow.jsx           # 4 metric cards (documents, analyses, completed, failed)
+│       │   │   ├── DocTable.jsx           # Documents table with sort, delete, collaboration panel
+│       │   │   └── ToolGuideModel.jsx     # Onboarding guide modal for new users
+│       │   │
 │       │   ├── Analysis/
-│       │   │   ├── UploadZone.jsx     # drag-drop uploader
-│       │   │   ├── ModeSelector.jsx   # 3 analysis mode cards
-│       │   │   ├── DocViewer.jsx      # highlighted document body
-│       │   │   ├── ResultPanel.jsx    # right-panel results
-│       │   │   ├── SentimentBars.jsx  # animated bars
-│       │   │   ├── EntityList.jsx     # extracted entities
-│       │   │   └── QAChat.jsx         # document Q&A chatbot
+│       │   │   ├── UploadZone.jsx         # Drag-drop file uploader with progress bar
+│       │   │   ├── ModeSelector.jsx       # 3 analysis mode cards (Summarise, Sentiment, Categorise) + All
+│       │   │   ├── ResultPanel.jsx        # Right sidebar — summary, sentiment bars, categories, entities, keywords, readability, translation
+│       │   │   ├── SentimentBars.jsx      # Animated positive/negative/neutral bars
+│       │   │   ├── EntityList.jsx         # Extracted entities grouped by type
+│       │   │   └── QAChat.jsx             # Document Q&A chatbot with message history
+│       │   │
+│       │   ├── Batch/
+│       │   │   └── BatchUploadWorkspace.jsx  # Multi-file batch upload, per-file analysis, cross-document insights
+│       │   │
+│       │   ├── Comparison/
+│       │   │   ├── ComparisonSetup.jsx    # Select two documents to compare
+│       │   │   ├── ComparisonResult.jsx   # Side-by-side comparison display (similarity, diff, insights)
+│       │   │   └── ComparisonHistory.jsx  # List of past comparisons
+│       │   │
+│       │   ├── Collaboration/
+│       │   │   ├── CommentThread.jsx      # Threaded comments with replies, reactions, resolve
+│       │   │   ├── CommentInput.jsx       # Comment text input with submit
+│       │   │   ├── CollabEventFeed.jsx    # Collaboration activity event log
+│       │   │   ├── CollabSummaryBar.jsx   # Summary stats bar (collaborators, comments, events)
+│       │   │   └── RolePermissionsInfo.jsx  # Role permissions explainer tooltip
+│       │   │
 │       │   └── UI/
-│       │       ├── Button.jsx         # design system button
-│       │       ├── Badge.jsx          # status badges
-│       │       ├── Toast.jsx          # global toast
-│       │       ├── Modal.jsx          # base modal
-│       │       ├── Spinner.jsx        # loading spinner
-│       │       └── ProgressBar.jsx    # upload progress
+│       │       └── Modal.jsx              # Reusable modal overlay component
+│       │
 │       └── pages/
-│           ├── LandingPage.jsx        # hero + features + pricing
-│           ├── DashboardPage.jsx      # protected dashboard
-│           ├── AnalysePage.jsx        # analysis + results
-│           ├── PricingPage.jsx        # pricing plans
-│           ├── ApiPage.jsx            # API docs page
-│           └── SettingsPage.jsx       # user settings
+│           ├── LandingPage.jsx            # Hero section + features + social proof + CTA
+│           ├── DashboardPage.jsx          # Main workspace — stats, document library, batch, comparison, collaboration tabs
+│           ├── AnalysePage.jsx            # Upload → mode selection → analysis results with highlighted preview + Q&A
+│           ├── PricingPage.jsx            # Free / Pro / Enterprise plan cards
+│           ├── ApiPage.jsx                # API documentation with code samples
+│           ├── SettingsPage.jsx           # Profile, notifications, privacy, API key, plan info
+│           └── InfoPage.jsx               # Dynamic informational content pages (/:slug)
 │
-└── backend/                           # Node.js + Express
-    ├── package.json
-    ├── .env.example                   # all env vars listed
-    ├── server.js                      # Express app + startup
+└── backend/                               # Node.js + Express 4
+    ├── package.json                       # Backend dependencies & scripts
+    ├── .env.example                       # All env vars documented
+    ├── server.js                          # Express app bootstrap — middleware chain, routes, health check, 404, error handler
+    ├── uploads/                           # Auto-created — stores uploaded files on disk
     └── src/
         ├── config/
-        │   ├── db.js                  # Mongoose connection
-        │   └── env.js                 # validated env exports
+        │   └── db.js                      # Mongoose connection + disconnect listener
+        │
         ├── models/
-        │   ├── User.js                # User schema (bcrypt, plan)
-        │   ├── Document.js            # Document schema (s3/local path)
-        │   └── Analysis.js            # Analysis schema (results JSON)
+        │   ├── User.js                    # User schema — name, email, password (bcrypt), plan, monthlyUsage, apiKey, notifications, privacy
+        │   ├── Document.js                # Document schema — file metadata, extractedText, wordCount, status, collaborators[], 30-day TTL index
+        │   ├── Analysis.js                # Analysis schema — mode, status, summary, sentiment, categories, keywords, entities, readability, translation, qaHistory[], processingTimeMs
+        │   ├── Comparison.js              # Comparison schema — documentA/B refs, results (summaryDiff, sentimentComparison, keywordOverlap, similarityScore, lengthDiff)
+        │   ├── Comment.js                 # Comment schema — document ref, author, content, parentComment (threading), resolved, reactions[], aiSuggestion
+        │   └── CollabEvent.js             # CollabEvent schema — document ref, actor, action enum, metadata, 90-day TTL index
+        │
         ├── middleware/
-        │   ├── auth.js                # JWT verify middleware
-        │   ├── upload.js              # Multer config (txt/pdf/docx)
-        │   ├── rateLimit.js           # express-rate-limit
-        │   └── errorHandler.js        # global error handler
+        │   ├── auth.js                    # JWT verify (protect) + optional auth middleware
+        │   ├── upload.js                  # Multer config — disk storage, UUID filenames, .txt/.pdf/.docx filter, size limit
+        │   ├── rateLimit.js               # express-rate-limit — apiLimiter, authLimiter, analysisLimiter, commentLimiter, collabLimiter
+        │   ├── collaboratorAccess.js      # Document ownership + collaborator role check middleware
+        │   └── errorHandler.js            # Global error handler — Multer, Mongoose validation, duplicate key, generic
+        │
         ├── controllers/
-        │   ├── authController.js      # register, login, me, logout
-        │   ├── documentController.js  # upload, list, get, delete
-        │   └── analysisController.js  # analyse, getResult, qa, batch
+        │   ├── authController.js          # register, login, getMe, updateMe, generateApiKey
+        │   ├── documentController.js      # uploadDocument, getDocuments, getDocument, deleteDocument, updateCollaborators
+        │   ├── analysisController.js      # runAnalysis, getAnalysis, listAnalyses, askQuestion, batchAnalyse, batchInsights, getActivity, activityStream (SSE), activityStats, actOnSelection
+        │   ├── comparisonController.js    # createComparison, getComparison, listComparisons, deleteComparison
+        │   ├── commentController.js       # addComment, getComments, editComment, resolveComment, deleteComment, addReaction
+        │   └── collabController.js        # getCollabEvents, getCollabSummary, getCollabStream (SSE)
+        │
         ├── routes/
-        │   ├── index.js               # mount all routers
-        │   ├── auth.js                # /api/auth/*
-        │   ├── documents.js           # /api/documents/*
-        │   └── analysis.js            # /api/analysis/*
+        │   ├── index.js                   # Mount all routers under /api + apply apiLimiter
+        │   ├── auth.js                    # /api/auth/* — register, login, me, api-key (with express-validator)
+        │   ├── documents.js               # /api/documents/* — CRUD + collaborators
+        │   ├── analysis.js                # /api/analysis/* — run, batch, activity, QA, selection
+        │   ├── comparison.js              # /api/comparisons/* — CRUD
+        │   ├── comments.js                # /api/comments/* — CRUD + resolve + reactions
+        │   └── collab.js                  # /api/collab/:documentId/* — events, summary, SSE stream
+        │
         ├── services/
-        │   ├── openaiService.js       # GPT summarize, qa, sentiment
-        │   ├── huggingfaceService.js  # HF BERT categorize, entities
-        │   ├── fileService.js         # parse txt/pdf/docx to text
-        │   └── analysisOrchestrator.js# coordinate all AI services
+        │   ├── openaiService.js           # GPT-4o-mini — summarise, sentiment, keywords, translate, Q&A, batchInsights, compareDocuments, readabilityScore + all fallback implementations
+        │   ├── huggingfaceService.js       # HuggingFace BERT — categorise (zero-shot), extractEntities (NER)
+        │   ├── fileService.js             # Extract text from .txt (fs), .pdf (pdf-parse), .docx (mammoth)
+        │   └── analysisOrchestrator.js    # Coordinate all AI services in parallel, save results to Analysis doc
+        │
         └── utils/
-            ├── asyncHandler.js        # try/catch wrapper
-            └── apiResponse.js         # standard response shape
+            ├── asyncHandler.js            # Express async try/catch wrapper
+            └── apiResponse.js             # sendSuccess / sendError response helpers
 ```

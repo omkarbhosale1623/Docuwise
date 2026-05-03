@@ -14,6 +14,68 @@ const {
 const { categoriseDocument, extractEntities } = require('../services/huggingfaceService');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
+const activityConnections = new Map();
+
+const ACTIVITY_ALLOWED_STATUSES = new Set(['pending', 'processing', 'completed', 'failed']);
+const ACTIVITY_ALLOWED_MODES = new Set(['all', 'summarization', 'sentiment', 'categorization']);
+
+function parseCsvQuery(value) {
+  if (!value) return [];
+  return String(value)
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function buildActivityFilter(query, userId) {
+  const filter = { user: userId };
+  const statuses = parseCsvQuery(query.status).filter((value) => ACTIVITY_ALLOWED_STATUSES.has(value));
+  const modes = parseCsvQuery(query.mode).filter((value) => ACTIVITY_ALLOWED_MODES.has(value));
+
+  if (statuses.length > 0) filter.status = { $in: statuses };
+  if (modes.length > 0) filter.mode = { $in: modes };
+
+  const dateFrom = query.dateFrom ? new Date(query.dateFrom) : null;
+  const dateTo = query.dateTo ? new Date(query.dateTo) : null;
+  if ((dateFrom && !Number.isNaN(dateFrom.getTime())) || (dateTo && !Number.isNaN(dateTo.getTime()))) {
+    filter.createdAt = {};
+    if (dateFrom && !Number.isNaN(dateFrom.getTime())) filter.createdAt.$gte = dateFrom;
+    if (dateTo && !Number.isNaN(dateTo.getTime())) filter.createdAt.$lte = dateTo;
+  }
+
+  return filter;
+}
+
+function toActivityItem(analysis) {
+  return {
+    id: analysis._id,
+    analysisId: analysis._id,
+    documentId: analysis.document?._id || null,
+    documentName: analysis.document?.originalName || 'Document',
+    mode: analysis.mode,
+    status: analysis.status,
+    language: analysis.language,
+    message:
+      analysis.status === 'processing'
+        ? 'Analysis is running'
+        : analysis.status === 'completed'
+          ? 'Analysis finished'
+          : analysis.status === 'failed'
+            ? analysis.errorMessage || 'Analysis failed'
+            : 'Analysis queued',
+    processingTimeMs: analysis.processingTimeMs ?? null,
+    createdAt: analysis.createdAt,
+    updatedAt: analysis.updatedAt,
+  };
+}
+
+function stableStateKey(item) {
+  return `${item.id}:${item.status}:${item.updatedAt}:${item.message}:${item.processingTimeMs ?? ''}`;
+}
+
+function writeActivityEvent(res, type, item) {
+  res.write(`data: ${JSON.stringify({ type, item })}\n\n`);
+}
 
 // POST /api/analysis/run
 const runAnalysis = asyncHandler(async (req, res) => {
@@ -182,32 +244,185 @@ const batchInsights = asyncHandler(async (req, res) => {
 
 // GET /api/analysis/activity
 const getActivity = asyncHandler(async (req, res) => {
-  const analyses = await Analysis.find({ user: req.user._id })
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 20, 1), 100);
+  const filter = buildActivityFilter(req.query, req.user._id);
+  const offset = (page - 1) * limit;
+
+  const [result] = await Analysis.aggregate([
+    { $match: filter },
+    {
+      $addFields: {
+        statusPriority: {
+          $cond: [{ $in: ['$status', ['processing', 'pending']] }, 0, 1],
+        },
+      },
+    },
+    { $sort: { statusPriority: 1, updatedAt: -1 } },
+    {
+      $facet: {
+        items: [
+          { $skip: offset },
+          { $limit: limit },
+          {
+            $lookup: {
+              from: 'documents',
+              localField: 'document',
+              foreignField: '_id',
+              as: 'documentInfo',
+            },
+          },
+          { $unwind: { path: '$documentInfo', preserveNullAndEmptyArrays: true } },
+          {
+            $project: {
+              _id: 1,
+              documentId: '$documentInfo._id',
+              documentName: '$documentInfo.originalName',
+              mode: 1,
+              status: 1,
+              language: 1,
+              errorMessage: 1,
+              processingTimeMs: 1,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          },
+        ],
+        total: [{ $count: 'count' }],
+      },
+    },
+  ]);
+
+  const total = result?.total?.[0]?.count || 0;
+  const totalPages = Math.max(Math.ceil(total / limit), 1);
+  const items = (result?.items || []).map((analysis) =>
+    toActivityItem({
+      ...analysis,
+      document: {
+        _id: analysis.documentId || null,
+        originalName: analysis.documentName || 'Document',
+      },
+    })
+  );
+  const hasMore = page < totalPages;
+
+  sendSuccess(res, 200, 'Activity retrieved', { items, total, page, totalPages, hasMore });
+});
+
+// GET /api/analysis/activity/stream
+const activityStream = asyncHandler(async (req, res) => {
+  const userId = String(req.user._id);
+  const existingConnection = activityConnections.get(userId);
+
+  if (existingConnection?.res) {
+    existingConnection.res.end();
+    if (existingConnection.interval) clearInterval(existingConnection.interval);
+    activityConnections.delete(userId);
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  const initialProcessing = await Analysis.find({
+    user: req.user._id,
+    status: { $in: ['processing', 'pending'] },
+  })
     .populate('document', 'originalName')
-    .sort({ createdAt: -1 })
-    .limit(20);
+    .sort({ updatedAt: -1 });
 
-  const items = analyses.map((analysis) => ({
-    id: analysis._id,
-    analysisId: analysis._id,
-    documentId: analysis.document?._id || null,
-    documentName: analysis.document?.originalName || 'Document',
-    mode: analysis.mode,
-    status: analysis.status,
-    language: analysis.language,
-    createdAt: analysis.createdAt,
-    updatedAt: analysis.updatedAt,
-    message:
-      analysis.status === 'processing'
-        ? 'Analysis is running'
-        : analysis.status === 'completed'
-          ? 'Analysis finished'
-          : analysis.status === 'failed'
-            ? analysis.errorMessage || 'Analysis failed'
-            : 'Analysis queued',
-  }));
+  const initialItems = initialProcessing.map((analysis) => toActivityItem(analysis));
+  writeActivityEvent(res, 'activity_snapshot', initialItems);
 
-  sendSuccess(res, 200, 'Activity retrieved', { items });
+  const baselineItems = await Analysis.find({ user: req.user._id })
+    .populate('document', 'originalName')
+    .sort({ updatedAt: -1 })
+    .limit(200);
+
+  const knownStates = new Map(
+    baselineItems.map((analysis) => {
+      const item = toActivityItem(analysis);
+      return [String(item.id), stableStateKey(item)];
+    })
+  );
+  const interval = setInterval(async () => {
+    try {
+      const latest = await Analysis.find({ user: req.user._id })
+        .populate('document', 'originalName')
+        .sort({ updatedAt: -1 })
+        .limit(200);
+
+      for (const analysis of latest) {
+        const item = toActivityItem(analysis);
+        const key = stableStateKey(item);
+        const id = String(item.id);
+        if (knownStates.get(id) !== key) {
+          knownStates.set(id, key);
+          writeActivityEvent(res, 'activity_update', item);
+        }
+      }
+    } catch (error) {
+      writeActivityEvent(res, 'activity_update', {
+        status: 'failed',
+        message: 'Unable to refresh activity stream',
+      });
+    }
+  }, 5000);
+
+  activityConnections.set(userId, { res, interval });
+
+  req.on('close', () => {
+    const active = activityConnections.get(userId);
+    if (active?.interval) clearInterval(active.interval);
+    if (active?.res === res) activityConnections.delete(userId);
+    res.end();
+  });
+});
+
+// GET /api/analysis/activity/stats
+const activityStats = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const startOfTodayUtc = new Date();
+  startOfTodayUtc.setUTCHours(0, 0, 0, 0);
+
+  const [totalAnalyses, todayStatusCounts, avgAggregate, modeCounts, statusCounts] = await Promise.all([
+    Analysis.countDocuments({ user: userId }),
+    Analysis.aggregate([
+      { $match: { user: userId, createdAt: { $gte: startOfTodayUtc }, status: { $in: ['completed', 'failed'] } } },
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ]),
+    Analysis.aggregate([
+      { $match: { user: userId, processingTimeMs: { $ne: null } } },
+      { $group: { _id: null, avgProcessingMs: { $avg: '$processingTimeMs' } } },
+    ]),
+    Analysis.aggregate([{ $match: { user: userId } }, { $group: { _id: '$mode', count: { $sum: 1 } } }]),
+    Analysis.aggregate([{ $match: { user: userId } }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
+  ]);
+
+  const completedToday = todayStatusCounts.find((entry) => entry._id === 'completed')?.count || 0;
+  const failedToday = todayStatusCounts.find((entry) => entry._id === 'failed')?.count || 0;
+
+  const byMode = { all: 0, summarization: 0, sentiment: 0, categorization: 0 };
+  for (const entry of modeCounts) {
+    if (Object.prototype.hasOwnProperty.call(byMode, entry._id)) byMode[entry._id] = entry.count;
+  }
+
+  const byStatus = { completed: 0, failed: 0, processing: 0, pending: 0 };
+  for (const entry of statusCounts) {
+    if (Object.prototype.hasOwnProperty.call(byStatus, entry._id)) byStatus[entry._id] = entry.count;
+  }
+
+  const avgProcessingMs = avgAggregate[0]?.avgProcessingMs ? Math.round(avgAggregate[0].avgProcessingMs) : 0;
+
+  sendSuccess(res, 200, 'Activity stats retrieved', {
+    totalAnalyses,
+    completedToday,
+    failedToday,
+    avgProcessingMs,
+    byMode,
+    byStatus,
+  });
 });
 
 // POST /api/analysis/:id/selection
@@ -229,7 +444,18 @@ const actOnSelection = asyncHandler(async (req, res) => {
   sendSuccess(res, 200, 'Selection translated', { translation });
 });
 
-module.exports = { runAnalysis, getAnalysis, listAnalyses, askQuestion, batchAnalyse, batchInsights, getActivity, actOnSelection };
+module.exports = {
+  runAnalysis,
+  getAnalysis,
+  listAnalyses,
+  askQuestion,
+  batchAnalyse,
+  batchInsights,
+  getActivity,
+  activityStream,
+  activityStats,
+  actOnSelection,
+};
 
 async function ensureAnalysisData(analysis) {
   const text = analysis.document?.extractedText;

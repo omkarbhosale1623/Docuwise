@@ -1,64 +1,119 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Plus, GitCompare, Users, CheckCircle2, Clock3 } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Plus, Users, CheckCircle2, Clock3, Activity, ChevronDown, ChevronUp } from 'lucide-react';
 import Sidebar from '../components/Layout/Sidebar';
 import StatsRow from '../components/Dashboard/StatsRow';
 import DocTable from '../components/Dashboard/DocTable';
 import { useDocumentStore } from '../store/documentStore';
 import { useAuthStore } from '../store/authStore';
+import { useActivityStore } from '../store/activityStore';
+import { useComparisonStore } from '../store/comparisonStore';
+import { useCollabStore } from '../store/collabStore';
 import BatchUploadWorkspace from '../components/Batch/BatchUploadWorkspace';
-import { formatDate, fileTypeColor, modeBadgeClass, modeLabel } from '../utils/formatters';
+import { formatDate, fileTypeColor, modeBadgeClass, modeLabel, truncate } from '../utils/formatters';
 import { documentService } from '../services/documentService';
-import { analysisService } from '../services/analysisService';
 import toast from 'react-hot-toast';
 import ToolGuideModal from '../components/Dashboard/ToolGuideModel';
+import ComparisonSetup from '../components/Comparison/ComparisonSetup';
+import ComparisonResult from '../components/Comparison/ComparisonResult';
+import ComparisonHistory from '../components/Comparison/ComparisonHistory';
+import CollabSummaryBar from '../components/Collaboration/CollabSummaryBar';
+import CommentThread from '../components/Collaboration/CommentThread';
+import CommentInput from '../components/Collaboration/CommentInput';
+import CollabEventFeed from '../components/Collaboration/CollabEventFeed';
+import RolePermissionsInfo from '../components/Collaboration/RolePermissionsInfo';
 
 export default function DashboardPage() {
   const [view, setView] = useState('overview');
   const [activeGuide, setActiveGuide] = useState(null);
-  const [activity, setActivity] = useState([]);
-  const [activityLoading, setActivityLoading] = useState(false);
+  const [showComparisonHistory, setShowComparisonHistory] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState('');
   const [partners, setPartners] = useState([{ name: '', email: '', role: 'editor' }]);
 
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuthStore();
   const { analyses, documents, fetchAnalyses, fetchDocuments, loading } = useDocumentStore();
+  const {
+    comments,
+    events: collabEvents,
+    summary: collabSummary,
+    loading: collabLoading,
+    submitting: collabSubmitting,
+    sseConnected: collabSseConnected,
+    filters: collabFilters,
+    init: initCollab,
+    cleanup: cleanupCollab,
+    addComment,
+    editComment,
+    resolveComment,
+    removeComment,
+    addReaction,
+    setFilter: setCollabFilter,
+  } = useCollabStore();
+  const {
+    comparisons,
+    currentComparison,
+    comparing,
+    createComparison,
+    fetchComparisons,
+    fetchComparison,
+    removeComparison,
+  } = useComparisonStore();
+  const {
+    items: activityItems,
+    stats: activityStats,
+    page: activityPage,
+    hasMore,
+    loading: activityLoading,
+    statsLoading,
+    filters,
+    sseConnected,
+    fetchActivity,
+    fetchMore,
+    fetchStats,
+    setFilter,
+    clearFilters,
+    connectSSE,
+    disconnectSSE,
+  } = useActivityStore();
 
   useEffect(() => {
     fetchAnalyses();
     fetchDocuments();
-  }, [fetchAnalyses, fetchDocuments]);
+    fetchComparisons();
+  }, [fetchAnalyses, fetchComparisons, fetchDocuments]);
 
   useEffect(() => {
-    let active = true;
+    const queryView = new URLSearchParams(location.search).get('view');
+    if (queryView) setView(queryView);
+  }, [location.search]);
 
-    const loadActivity = async () => {
-      setActivityLoading(true);
-      try {
-        const res = await analysisService.activity();
-        if (active) {
-          setActivity(res.data.data.items || []);
-        }
-      } catch {
-        if (active) {
-          setActivity([]);
-        }
-      } finally {
-        if (active) {
-          setActivityLoading(false);
-        }
-      }
-    };
+  useEffect(() => {
+    if (view !== 'activity') {
+      disconnectSSE();
+      return;
+    }
 
-    loadActivity();
-    const interval = window.setInterval(loadActivity, 8000);
-
+    fetchStats();
+    fetchActivity(1);
+    connectSSE();
     return () => {
-      active = false;
-      window.clearInterval(interval);
+      disconnectSSE();
     };
-  }, []);
+  }, [view, connectSSE, disconnectSSE, fetchActivity, fetchStats]);
+
+  useEffect(() => {
+    if (view !== 'collaboration' || !selectedDocId) return undefined;
+    initCollab(selectedDocId);
+    return () => cleanupCollab();
+  }, [view, selectedDocId, initCollab, cleanupCollab]);
+
+  useEffect(() => {
+    if (view === 'collaboration') return undefined;
+    cleanupCollab();
+    return undefined;
+  }, [view, cleanupCollab]);
 
   const selectedDocument = useMemo(
     () => documents.find((doc) => doc._id === selectedDocId),
@@ -119,6 +174,16 @@ export default function DashboardPage() {
     } catch (error) {
       toast.error(error.response?.data?.message || 'Could not save collaborators.');
     }
+  };
+
+  const handleCompare = async (documentAId, documentBId, mode) => {
+    const result = await createComparison(documentAId, documentBId, mode);
+    if (!result.success) {
+      toast.error(result.message || 'Comparison failed');
+      return;
+    }
+    toast.success('Comparison completed');
+    fetchComparisons();
   };
 
   return (
@@ -193,12 +258,48 @@ export default function DashboardPage() {
         )}
 
         {view === 'compare' && (
-          <ToolPage
-            icon={<GitCompare size={18} />}
-            title="Compare documents"
-            desc="Use this when you need to review differences between two files."
-            note="Tip: run full analysis on both documents first, then compare their summaries, categories, and sentiment."
-          />
+          <div className="fade-up">
+            <div className="mb-7">
+              <h1 className="font-serif text-[28px]">Compare documents</h1>
+              <p className="text-[13px] text-muted mt-1">Run side-by-side AI comparison across two selected files.</p>
+            </div>
+
+            <ComparisonSetup
+              documents={documents}
+              comparing={comparing}
+              onCompare={handleCompare}
+            />
+
+            {currentComparison?.status === 'completed' && (
+              <ComparisonResult comparison={currentComparison} />
+            )}
+
+            <div className="mb-3">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowComparisonHistory((value) => !value)}
+              >
+                {showComparisonHistory ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                {showComparisonHistory ? 'Hide history' : 'Show history'}
+              </button>
+            </div>
+
+            {showComparisonHistory && (
+              <ComparisonHistory
+                comparisons={comparisons}
+                onSelect={fetchComparison}
+                onDelete={async (id) => {
+                  const result = await removeComparison(id);
+                  if (!result.success) {
+                    toast.error(result.message || 'Delete failed');
+                    return;
+                  }
+                  toast.success('Comparison removed');
+                }}
+              />
+            )}
+          </div>
         )}
 
         {view === 'batch' && (
@@ -220,60 +321,141 @@ export default function DashboardPage() {
 
             <div className="card p-6 mb-5">
               <label className="text-[13px] font-medium block mb-2">Select a document</label>
-              <select className="input mb-5" value={selectedDocId} onChange={(event) => setSelectedDocId(event.target.value)}>
+              <select className="input" value={selectedDocId} onChange={(event) => setSelectedDocId(event.target.value)}>
                 <option value="">Choose a document</option>
                 {documents.map((doc) => (
                   <option key={doc._id} value={doc._id}>{doc.originalName}</option>
                 ))}
               </select>
-
-              <div className="space-y-4">
-                {partners.map((partner, index) => (
-                  <div key={`${partner.email}-${index}`} className="grid grid-cols-[1fr_1fr_130px_90px] gap-3 items-end">
-                    <Field label={`Partner ${index + 1} name`}>
-                      <input className="input" value={partner.name} onChange={(event) => updatePartner(index, 'name', event.target.value)} placeholder="Full name" />
-                    </Field>
-                    <Field label="Email">
-                      <input className="input" value={partner.email} onChange={(event) => updatePartner(index, 'email', event.target.value)} placeholder="name@example.com" />
-                    </Field>
-                    <Field label="Role">
-                      <select className="input" value={partner.role} onChange={(event) => updatePartner(index, 'role', event.target.value)}>
-                        <option value="editor">Editor</option>
-                        <option value="reviewer">Reviewer</option>
-                        <option value="approver">Approver</option>
-                      </select>
-                    </Field>
-                    <button type="button" className="btn-ghost justify-center" onClick={() => removePartner(index)} disabled={partners.length === 1}>
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex gap-3 mt-6">
-                <button type="button" className="btn-outline" onClick={addPartner}>
-                  <Users size={14} />
-                  Add partner
-                </button>
-                <button type="button" className="btn-accent" onClick={savePartners}>
-                  Save collaborators
-                </button>
-              </div>
             </div>
 
-            {selectedDocument?.collaborators?.length > 0 && (
-              <div className="card p-6">
-                <h3 className="text-[14px] font-semibold mb-3">Current partners</h3>
-                <div className="space-y-2">
-                  {selectedDocument.collaborators.map((partner) => (
-                    <div key={partner.email} className="flex items-center justify-between rounded-xl bg-surface2 px-4 py-3">
-                      <div>
-                        <p className="text-[13px] font-medium">{partner.name}</p>
-                        <p className="text-[12px] text-muted">{partner.email}</p>
+            {!selectedDocId ? (
+              <div className="card p-8 text-center text-[13px] text-muted">
+                Select a document to start collaborating
+              </div>
+            ) : (
+              <div className="grid grid-cols-[1fr_1fr_320px] gap-4">
+                <div className="col-span-2">
+                  <CollabSummaryBar summary={collabSummary} />
+
+                  <div className="card p-4 mb-4 relative">
+                    {collabLoading && (
+                      <div className="absolute inset-0 bg-white/60 backdrop-blur-[1px] rounded-xl flex items-center justify-center z-10">
+                        <div className="w-5 h-5 border-2 border-slate-300 border-t-accent rounded-full animate-spin" />
                       </div>
-                      <span className="badge bg-blue-50 text-blue-700">{partner.role}</span>
+                    )}
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex gap-2">
+                        <button type="button" className={collabFilters.resolved === null ? 'btn-accent' : 'btn-outline'} onClick={() => setCollabFilter('resolved', null)}>All</button>
+                        <button type="button" className={collabFilters.resolved === false ? 'btn-accent' : 'btn-outline'} onClick={() => setCollabFilter('resolved', false)}>Unresolved</button>
+                        <button type="button" className={collabFilters.resolved === true ? 'btn-accent' : 'btn-outline'} onClick={() => setCollabFilter('resolved', true)}>Resolved</button>
+                      </div>
+                      <div className="flex items-center gap-2 text-[12px]">
+                        <span className={`w-2 h-2 rounded-full ${collabSseConnected ? 'bg-green-500 animate-pulse' : 'bg-slate-400'}`} />
+                        <span className={collabSseConnected ? 'text-green-700' : 'text-muted'}>{collabSseConnected ? 'Live' : 'Offline'}</span>
+                      </div>
                     </div>
-                  ))}
+
+                    <CommentInput
+                      submitting={collabSubmitting}
+                      placeholder="Share updates, ask questions, or leave feedback..."
+                      onSubmit={async (content) => {
+                        const result = await addComment(content);
+                        if (!result?.success) {
+                          toast.error(result?.message || 'Could not add comment');
+                          return;
+                        }
+                        toast.success('Comment added');
+                      }}
+                    />
+
+                    <div className="mt-4 max-h-[560px] overflow-y-auto space-y-3 pr-1">
+                      {!comments.length && !collabLoading && (
+                        <div className="rounded-xl border border-dashed border-black/10 bg-surface2 px-4 py-8 text-center text-[13px] text-muted">
+                          No comments yet. Start the discussion.
+                        </div>
+                      )}
+                      {comments.map((comment) => (
+                        <CommentThread
+                          key={comment._id}
+                          comment={comment}
+                          currentUserEmail={user?.email}
+                          onResolve={async (id) => {
+                            const result = await resolveComment(id);
+                            if (!result?.success) return toast.error(result?.message || 'Could not resolve comment');
+                            return toast.success('Comment resolved');
+                          }}
+                          onEdit={async (id, content) => {
+                            const result = await editComment(id, content);
+                            if (!result?.success) toast.error(result?.message || 'Could not edit comment');
+                            else toast.success('Comment updated');
+                            return result;
+                          }}
+                          onDelete={async (id) => {
+                            const result = await removeComment(id);
+                            if (!result?.success) return toast.error(result?.message || 'Could not delete comment');
+                            return toast.success('Comment deleted');
+                          }}
+                          onReact={async (id, emoji) => {
+                            const result = await addReaction(id, emoji);
+                            if (!result?.success) toast.error(result?.message || 'Could not add reaction');
+                            return result;
+                          }}
+                          onReply={async (parentId, content) => {
+                            const result = await addComment(content, parentId);
+                            if (!result?.success) toast.error(result?.message || 'Could not add reply');
+                            else toast.success('Reply added');
+                            return result;
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="card p-4">
+                    <h3 className="text-[14px] font-semibold mb-3">Collaborators</h3>
+                    <div className="space-y-4">
+                      {partners.map((partner, index) => (
+                        <div key={`${partner.email}-${index}`} className="border border-black/[0.06] rounded-xl p-3">
+                          <div className="space-y-3">
+                            <Field label={`Partner ${index + 1} name`}>
+                              <input className="input" value={partner.name} onChange={(event) => updatePartner(index, 'name', event.target.value)} placeholder="Full name" />
+                            </Field>
+                            <Field label="Email">
+                              <input className="input" value={partner.email} onChange={(event) => updatePartner(index, 'email', event.target.value)} placeholder="name@example.com" />
+                            </Field>
+                            <Field label="Role">
+                              <select className="input" value={partner.role} onChange={(event) => updatePartner(index, 'role', event.target.value)}>
+                                <option value="editor">Editor</option>
+                                <option value="reviewer">Reviewer</option>
+                                <option value="approver">Approver</option>
+                              </select>
+                            </Field>
+                            <RolePermissionsInfo role={partner.role} />
+                            <button type="button" className="btn-ghost justify-center w-full" onClick={() => removePartner(index)} disabled={partners.length === 1}>
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex gap-2 mt-4">
+                      <button type="button" className="btn-outline" onClick={addPartner}>
+                        <Users size={14} />
+                        Add partner
+                      </button>
+                      <button type="button" className="btn-accent" onClick={savePartners}>
+                        Save
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-black/10" />
+
+                  <CollabEventFeed events={collabEvents} loading={collabLoading} />
                 </div>
               </div>
             )}
@@ -285,38 +467,79 @@ export default function DashboardPage() {
             <div className="flex items-start justify-between mb-7">
               <div>
                 <h1 className="font-serif text-[28px]">Live activity</h1>
-                <p className="text-[13px] text-muted mt-1">Watch running jobs and revisit recent ones.</p>
+                <p className="text-[13px] text-muted mt-1">Track every analysis with filters, stats, and live updates.</p>
               </div>
-              <span className="badge bg-amber-50 text-amber-700">
-                <Clock3 size={12} />
-                {activityLoading ? 'Refreshing' : 'Auto-refresh on'}
+              <span className={`badge ${sseConnected ? 'bg-green-50 text-green-700' : 'bg-slate-100 text-slate-700'}`}>
+                <span className={`w-2 h-2 rounded-full ${sseConnected ? 'bg-green-500 animate-pulse' : 'bg-slate-400'}`} />
+                {sseConnected ? 'Live' : 'Polling'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="card p-6">
-                <h3 className="text-[14px] font-semibold mb-4">Running now</h3>
-                <div className="space-y-3">
-                  {activity.filter((item) => item.status === 'processing' || item.status === 'pending').map((item) => (
-                    <ActivityRow key={item.id} item={item} />
-                  ))}
-                  {!activity.some((item) => item.status === 'processing' || item.status === 'pending') && (
-                    <p className="text-[13px] text-muted">No live tasks at the moment.</p>
+            <div className="grid grid-cols-4 gap-3 mb-4">
+              <StatPill label="Total analyses" value={statsLoading ? '—' : activityStats.totalAnalyses || 0} />
+              <StatPill label="Completed today" value={statsLoading ? '—' : activityStats.completedToday || 0} />
+              <StatPill label="Failed today" value={statsLoading ? '—' : activityStats.failedToday || 0} />
+              <StatPill
+                label="Avg processing time"
+                value={statsLoading ? '—' : `${Number(activityStats.avgProcessingMs || 0) / 1000}s`}
+              />
+            </div>
+
+            <div className="card p-4 mb-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <select className="input w-[160px]" value={filters.status} onChange={(event) => setFilter('status', event.target.value)}>
+                    <option value="">All status</option>
+                    <option value="processing">Processing</option>
+                    <option value="completed">Completed</option>
+                    <option value="failed">Failed</option>
+                    <option value="pending">Pending</option>
+                  </select>
+
+                  <select className="input w-[180px]" value={filters.mode} onChange={(event) => setFilter('mode', event.target.value)}>
+                    <option value="">All modes</option>
+                    <option value="all">Full analysis</option>
+                    <option value="summarization">Summarization</option>
+                    <option value="sentiment">Sentiment</option>
+                    <option value="categorization">Categorization</option>
+                  </select>
+
+                  <input type="date" className="input w-[165px]" value={filters.dateFrom} onChange={(event) => setFilter('dateFrom', event.target.value)} />
+                  <input type="date" className="input w-[165px]" value={filters.dateTo} onChange={(event) => setFilter('dateTo', event.target.value)} />
+
+                  {(filters.status || filters.mode || filters.dateFrom || filters.dateTo) && (
+                    <button type="button" className="btn-ghost" onClick={clearFilters}>Clear filters</button>
                   )}
                 </div>
+
+                <div className="flex items-center gap-2 text-[12px]">
+                  <span className={`w-2 h-2 rounded-full ${sseConnected ? 'bg-green-500 animate-pulse' : 'bg-slate-400'}`} />
+                  <span className={sseConnected ? 'text-green-700' : 'text-muted'}>{sseConnected ? 'Live' : 'Polling'}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="card p-4">
+              <div className="max-h-[500px] overflow-y-auto space-y-3 pr-1">
+                {!activityItems.length && !activityLoading && (
+                  <div className="rounded-2xl border border-dashed border-black/10 bg-surface2 py-12 text-center">
+                    <Activity size={20} className="mx-auto text-muted mb-2" />
+                    <p className="text-[13px] text-muted">No activity matches your filters</p>
+                  </div>
+                )}
+
+                {activityItems.map((item) => (
+                  <ActivityRow key={item.id} item={item} onOpen={() => navigate(`/analyse/${item.analysisId}`)} />
+                ))}
               </div>
 
-              <div className="card p-6">
-                <h3 className="text-[14px] font-semibold mb-4">Previous tasks</h3>
-                <div className="space-y-3">
-                  {activity.filter((item) => item.status !== 'processing' && item.status !== 'pending').slice(0, 8).map((item) => (
-                    <ActivityRow key={item.id} item={item} />
-                  ))}
-                  {!activity.some((item) => item.status !== 'processing' && item.status !== 'pending') && (
-                    <p className="text-[13px] text-muted">Completed and failed jobs will appear here.</p>
-                  )}
+              {hasMore && (
+                <div className="mt-4 flex justify-center">
+                  <button type="button" className="btn-outline" onClick={fetchMore} disabled={activityLoading}>
+                    {activityLoading && activityPage > 1 ? 'Loading...' : 'Load more'}
+                  </button>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         )}
@@ -355,19 +578,54 @@ function Field({ label, children }) {
   );
 }
 
-function ActivityRow({ item }) {
+function ActivityRow({ item, onOpen }) {
+  const statusClass = item.status === 'completed'
+    ? 'bg-green-50 text-green-700'
+    : item.status === 'failed'
+      ? 'bg-red-50 text-red-700'
+      : 'bg-amber-50 text-amber-700';
+  const dotColor = fileTypeColor(item.documentName?.split('.').pop()).bg;
+  const processingSeconds = item.processingTimeMs ? `${(Number(item.processingTimeMs) / 1000).toFixed(1)}s` : '—';
+
   return (
-    <div className="rounded-xl bg-[#fbfaf7] border border-black/[0.06] px-4 py-3">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-[13px] font-medium text-ink truncate">{item.documentName}</p>
-        <span className={`badge ${item.status === 'completed' ? 'bg-green-50 text-green-700' : item.status === 'failed' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}>
-          {item.status === 'completed' ? <CheckCircle2 size={12} /> : <Clock3 size={12} />}
-          {item.status}
-        </span>
+    <button
+      type="button"
+      onClick={onOpen}
+      className={`w-full rounded-xl bg-[#fbfaf7] border border-black/[0.06] px-4 py-3 text-left transition-all hover:border-black/15 ${item.status === 'processing' ? 'border-l-4 border-l-amber-300 animate-pulse' : ''}`}
+    >
+      <div className="grid grid-cols-[1.2fr_1fr_180px] items-center gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="w-2.5 h-2.5 rounded-full" style={{ background: dotColor }} />
+            <p className="text-[13px] font-medium text-ink truncate">{truncate(item.documentName || 'Document', 40)}</p>
+            <span className={`badge ${modeBadgeClass(item.mode)} text-[10px]`}>{modeLabel(item.mode)}</span>
+          </div>
+        </div>
+
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <span className={`badge ${statusClass}`}>
+              {item.status === 'completed' ? <CheckCircle2 size={12} /> : <Clock3 size={12} />}
+              {item.status}
+            </span>
+          </div>
+          <p className="text-[12px] text-muted truncate">{item.message}</p>
+        </div>
+
+        <div className="text-right">
+          <p className="text-[12px] text-ink">{processingSeconds}</p>
+          <p className="text-[11px] text-muted mt-1">{formatDate(item.createdAt)}</p>
+        </div>
       </div>
-      <p className="text-[12px] text-muted mt-1">{modeLabel(item.mode)}</p>
-      <p className="text-[12px] text-ink mt-2">{item.message}</p>
-      <p className="text-[11px] text-muted mt-2">{formatDate(item.updatedAt || item.createdAt)}</p>
+    </button>
+  );
+}
+
+function StatPill({ label, value }) {
+  return (
+    <div className="card px-4 py-3">
+      <p className="font-semibold text-[22px] text-ink leading-none">{value}</p>
+      <p className="text-[11px] text-muted mt-1">{label}</p>
     </div>
   );
 }

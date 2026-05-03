@@ -202,6 +202,45 @@ const generateBatchInsights = async (files, analysisType = 'summarization') => {
   }
 };
 
+/**
+ * Compare two documents and return structured JSON comparison insights.
+ * @param {string} textA
+ * @param {string} textB
+ * @param {string} nameA
+ * @param {string} nameB
+ * @returns {Promise<{summaryDiff: string, similarityScore: number, keyInsights: string[]}>}
+ */
+const compareDocuments = async (textA, textB, nameA = 'Document A', nameB = 'Document B') => {
+  if (!openai) return fallbackCompare(textA, textB);
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You are a precise document comparison assistant. Compare two documents and return ONLY valid JSON with this exact schema: {"summaryDiff":"string","similarityScore":number,"keyInsights":["string","string","string","string","string"]}. similarityScore must be an integer between 0 and 100. Do not include markdown or explanations.',
+        },
+        {
+          role: 'user',
+          content: `${nameA}:\n${truncate(textA)}\n\n${nameB}:\n${truncate(textB)}`,
+        },
+      ],
+      max_tokens: 600,
+      temperature: 0.3,
+    });
+
+    const raw = response.choices[0].message.content.trim();
+    const cleaned = stripMarkdownFences(raw);
+    const parsed = JSON.parse(cleaned);
+    return normalizeComparison(parsed, textA, textB);
+  } catch (error) {
+    console.error('OpenAI compare error:', error.message);
+    return fallbackCompare(textA, textB);
+  }
+};
+
 const readabilityScore = (text) => {
   const sentences = text.split(/[.!?]+/).filter((s) => s.trim().length > 0);
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -410,6 +449,43 @@ function fallbackBatchInsights(files, analysisType = 'summarization') {
   );
 }
 
+/**
+ * Fallback compare implementation based on keyword overlap.
+ * @param {string} textA
+ * @param {string} textB
+ * @returns {{summaryDiff: string, similarityScore: number, keyInsights: string[]}}
+ */
+function fallbackCompare(textA, textB) {
+  const tokensA = tokenizeForComparison(textA);
+  const tokensB = tokenizeForComparison(textB);
+
+  const wordsA = textA.trim().split(/\s+/).filter(Boolean).length;
+  const wordsB = textB.trim().split(/\s+/).filter(Boolean).length;
+
+  const setA = new Set(tokensA);
+  const setB = new Set(tokensB);
+  const union = new Set([...setA, ...setB]);
+  const intersectionSize = [...setA].filter((token) => setB.has(token)).length;
+  const similarityScore = union.size ? Math.round((intersectionSize / union.size) * 100) : 0;
+
+  const uniqueA = rankUniqueTerms(tokensA, setB).slice(0, 3);
+  const uniqueB = rankUniqueTerms(tokensB, setA).slice(0, 2);
+  const keyInsights = [
+    ...uniqueA.map((term) => `Unique to A: ${toDisplayPhrase(term)}`),
+    ...uniqueB.map((term) => `Unique to B: ${toDisplayPhrase(term)}`),
+  ];
+
+  return normalizeComparison(
+    {
+      summaryDiff: `Document A has ${wordsA} words; Document B has ${wordsB} words. Similarity score: ${similarityScore}%.`,
+      similarityScore,
+      keyInsights,
+    },
+    textA,
+    textB
+  );
+}
+
 function normalizeBatchInsights(insights, files, analysisType = 'summarization') {
   const commonThemes = Array.isArray(insights?.commonThemes) ? insights.commonThemes.filter(Boolean).slice(0, 5) : [];
   const highlights = Array.isArray(insights?.highlights) ? insights.highlights.filter(Boolean).slice(0, 5) : [];
@@ -424,6 +500,64 @@ function normalizeBatchInsights(insights, files, analysisType = 'summarization')
       ? insights.dominantSentiment
       : inferDominantSentiment(files),
   };
+}
+
+function normalizeComparison(payload, textA, textB) {
+  const fallback = fallbackCompareBase(textA, textB);
+  const rawScore = Number(payload?.similarityScore);
+  const normalizedScore = Number.isFinite(rawScore) ? Math.max(0, Math.min(100, Math.round(rawScore))) : fallback.similarityScore;
+  const insights = Array.isArray(payload?.keyInsights)
+    ? payload.keyInsights.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 5)
+    : fallback.keyInsights;
+
+  return {
+    summaryDiff: String(payload?.summaryDiff || '').trim() || fallback.summaryDiff,
+    similarityScore: normalizedScore,
+    keyInsights: insights.length > 0 ? insights : fallback.keyInsights,
+  };
+}
+
+function fallbackCompareBase(textA, textB) {
+  const wordsA = textA.trim().split(/\s+/).filter(Boolean).length;
+  const wordsB = textB.trim().split(/\s+/).filter(Boolean).length;
+  const tokensA = tokenizeForComparison(textA);
+  const tokensB = tokenizeForComparison(textB);
+  const setA = new Set(tokensA);
+  const setB = new Set(tokensB);
+  const union = new Set([...setA, ...setB]);
+  const intersectionSize = [...setA].filter((token) => setB.has(token)).length;
+  const similarityScore = union.size ? Math.round((intersectionSize / union.size) * 100) : 0;
+
+  const uniqueA = rankUniqueTerms(tokensA, setB).slice(0, 3);
+  const uniqueB = rankUniqueTerms(tokensB, setA).slice(0, 2);
+
+  return {
+    summaryDiff: `Document A has ${wordsA} words; Document B has ${wordsB} words. Similarity score: ${similarityScore}%.`,
+    similarityScore,
+    keyInsights: [
+      ...uniqueA.map((term) => `Unique to A: ${toDisplayPhrase(term)}`),
+      ...uniqueB.map((term) => `Unique to B: ${toDisplayPhrase(term)}`),
+    ],
+  };
+}
+
+function tokenizeForComparison(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length > 3 && !STOP_WORDS.has(word));
+}
+
+function rankUniqueTerms(tokens, oppositeSet) {
+  const counts = new Map();
+  tokens.forEach((token) => {
+    if (oppositeSet.has(token)) return;
+    counts.set(token, (counts.get(token) || 0) + 1);
+  });
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([token]) => token);
 }
 
 function inferDominantSentiment(files) {
@@ -487,6 +621,13 @@ function toDisplayPhrase(phrase) {
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripMarkdownFences(value) {
+  return String(value || '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
 }
 
 function resolveLanguageName(language) {
@@ -570,5 +711,6 @@ module.exports = {
   translateText,
   answerQuestion,
   generateBatchInsights,
+  compareDocuments,
   readabilityScore,
 };

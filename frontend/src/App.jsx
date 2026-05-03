@@ -29,14 +29,23 @@ export default function App() {
     <>
       <Navbar />
       <Routes>
+        {/* Public landing page */}
         <Route path="/"          element={<LandingPage />} />
+        {/* Public pricing information */}
         <Route path="/pricing"   element={<PricingPage />} />
+        {/* Public API documentation */}
         <Route path="/api-docs"  element={<ApiPage />} />
+        {/* Public informational content pages */}
         <Route path="/info/:slug" element={<InfoPage />} />
+        {/* Authenticated dashboard workspace */}
         <Route path="/dashboard" element={<PrivateRoute><DashboardPage /></PrivateRoute>} />
+        {/* Authenticated analysis creation page */}
         <Route path="/analyse"   element={<PrivateRoute><AnalysePage /></PrivateRoute>} />
+        {/* Authenticated analysis details page */}
         <Route path="/analyse/:analysisId" element={<PrivateRoute><AnalysePage /></PrivateRoute>} />
+        {/* Authenticated account settings page */}
         <Route path="/settings"  element={<PrivateRoute><SettingsPage /></PrivateRoute>} />
+        {/* Fallback route */}
         <Route path="*"          element={<Navigate to="/" replace />} />
       </Routes>
     </>

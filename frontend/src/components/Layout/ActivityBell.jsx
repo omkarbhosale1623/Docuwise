@@ -1,41 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Bell, Loader2 } from 'lucide-react';
-import { analysisService } from '../../services/analysisService';
+import { useNavigate } from 'react-router-dom';
+import { useActivityStore } from '../../store/activityStore';
 import { formatDate, modeLabel, truncate } from '../../utils/formatters';
 
 export default function ActivityBell() {
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const items = useActivityStore((state) => state.items);
+  const loading = useActivityStore((state) => state.loading);
+  const sseConnected = useActivityStore((state) => state.sseConnected);
+  const fetchActivity = useActivityStore((state) => state.fetchActivity);
+  const connectSSE = useActivityStore((state) => state.connectSSE);
+  const disconnectSSE = useActivityStore((state) => state.disconnectSSE);
 
   useEffect(() => {
-    let active = true;
-
-    const load = async () => {
-      try {
-        const res = await analysisService.activity();
-        if (active) {
-          setItems(res.data.data.items || []);
-        }
-      } catch {
-        if (active) {
-          setItems([]);
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    };
-
-    load();
-    const interval = window.setInterval(load, 8000);
-
+    fetchActivity(1);
+    connectSSE();
     return () => {
-      active = false;
-      window.clearInterval(interval);
+      disconnectSSE();
     };
-  }, []);
+  }, [connectSSE, disconnectSSE, fetchActivity]);
 
   const liveCount = useMemo(
     () => items.filter((item) => item.status === 'processing' || item.status === 'pending').length,
@@ -50,6 +35,9 @@ export default function ActivityBell() {
         className="relative w-9 h-9 rounded-full border border-black/10 bg-white text-muted hover:text-ink hover:bg-surface2 transition-all"
       >
         <Bell size={16} className="mx-auto" />
+        <span className={`absolute top-1.5 left-1.5 text-[10px] leading-none ${sseConnected ? 'text-green-500' : 'text-slate-400'}`}>
+          ●
+        </span>
         {liveCount > 0 && (
           <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] rounded-full bg-accent text-white text-[10px] font-semibold flex items-center justify-center px-1">
             {liveCount}
@@ -64,7 +52,12 @@ export default function ActivityBell() {
               <p className="text-[13px] font-semibold text-ink">Live notifications</p>
               <p className="text-[11px] text-muted">Current jobs and recent history</p>
             </div>
-            {loading && <Loader2 size={14} className="animate-spin text-muted" />}
+            <div className="flex items-center gap-2">
+              <span className={`text-[11px] ${sseConnected ? 'text-green-600' : 'text-muted'}`}>
+                ●
+              </span>
+              {loading && <Loader2 size={14} className="animate-spin text-muted" />}
+            </div>
           </div>
 
           <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
@@ -86,6 +79,17 @@ export default function ActivityBell() {
               </div>
             ))}
           </div>
+
+          <button
+            type="button"
+            className="mt-3 text-[12px] font-medium text-accent hover:underline"
+            onClick={() => {
+              setOpen(false);
+              navigate('/dashboard?view=activity');
+            }}
+          >
+            View all activity →
+          </button>
         </div>
       )}
     </div>
